@@ -96,7 +96,7 @@ def main():
     fine_tune_at = conv5_index(backbone) if args.fine_tune_at is None else args.fine_tune_at
 
     t0 = time.perf_counter()
-    # stage 1: train only the new head (no early stopping / LR schedule for 3 epochs)
+
     backbone.trainable = False
     compile_model(model, args.lr)
     h1 = model.fit(train_ds, validation_data=val_ds, class_weight=weights,

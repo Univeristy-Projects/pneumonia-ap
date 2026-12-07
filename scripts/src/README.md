@@ -1,23 +1,16 @@
 # Pneumonia Detection from Chest X-rays
 
-Binary classification of chest X-rays (**normal** vs **pneumonia**) with a
-patient-grouped, frozen train / validation / test split. The repository compares
-from-scratch CNNs (`simple_cnn`, `residual_cnn`, `convnext`, `light_cnn` in
-[`models.py`](scripts/src/models.py)) against a two-stage fine-tuned ResNet-50
-baseline ([`resnet50_2.py`](scripts/src/resnet50_2.py)).
+Binary classification of chest X-rays (**normal** vs **pneumonia**) with a patient-grouped, frozen train / validation / test split. The repository compares from-scratch CNNs (`simple_cnn`, `residual_cnn`, `convnext`, `light_cnn` in [`models.py`](scripts/src/models.py)) against a two-stage fine-tuned ResNet-50 baseline ([`resnet50_2.py`](scripts/src/resnet50_2.py)).
 
-The reference model in this README is the **Residual CNN with 4 blocks**
-(`residual_cnn --num_blocks 4`), the strongest recorded from-scratch candidate
-on the validation split.
+The reference model in this README is the **Residual CNN with 4 blocks** (`residual_cnn --num_blocks 4`), the strongest recorded from-scratch candidate on the validation split.
 
 ## Reproduce the main result
 
-Run all commands from `scripts/src`. The environment is pinned in
-`requirements.txt`; the exact settings are in `config.yaml`.
+Run all commands from `scripts/src`. The environment is pinned in `requirements.txt`; the exact settings are in `config.yaml`.
 
 ### 1. Install the environment
 
-```bash
+```
 # from the repository root
 pip install -r requirements.txt
 cd scripts/src
@@ -27,23 +20,22 @@ cd scripts/src
 
 Download the **Chest X-Ray Images (Pneumonia)** dataset from Kaggle:
 
-<https://www.kaggle.com/datasets/paultimothymooney/chest-xray-pneumonia>
+[https://www.kaggle.com/datasets/paultimothymooney/chest-xray-pneumonia](https://www.kaggle.com/datasets/paultimothymooney/chest-xray-pneumonia)
 
 Arrange it as:
 
-```text
+```
 ../../../chest_xray/
 ├── train/{NORMAL,PNEUMONIA}/
 ├── val/{NORMAL,PNEUMONIA}/
 └── test/{NORMAL,PNEUMONIA}/
 ```
 
-The frozen patient-grouped split is already in `splits.json`. **Do not
-re-split.**
+The frozen patient-grouped split is already in `splits.json`. **Do not re-split.**
 
 ### 3. Build the image cache
 
-```bash
+```
 python preprocess_cli.py cache \
   --manifest splits.json \
   --data-dir ../../../chest_xray \
@@ -53,7 +45,7 @@ python preprocess_cli.py cache \
 
 The training scripts read `x.npy` / `y.npy` per split, so export the cache once:
 
-```bash
+```
 python - <<'PY'
 from pathlib import Path
 import numpy as np
@@ -68,12 +60,11 @@ for split in ("train", "val", "test"):
 PY
 ```
 
-If `../../../chest_xray_cache/{train,val,test}/x.npy` already exists, skip this
-step.
+If `../../../chest_xray_cache/{train,val,test}/x.npy` already exists, skip this step.
 
 ### 4. Train the five seeds
 
-```bash
+```
 for seed in 42 43 44 45 46; do
   python train.py \
     --model_name residual_cnn \
@@ -87,20 +78,17 @@ for seed in 42 43 44 45 46; do
 done
 ```
 
-Each run writes `models/pneumonia_residual_cnn_b4_seed<seed>.keras`,
-`runs/pneumonia_residual_cnn_b4_seed<seed>.json`, and its learning curves.
+Each run writes `models/pneumonia_residual_cnn_b4_seed<seed>.keras`, `runs/pneumonia_residual_cnn_b4_seed<seed>.json`, and its learning curves.
 
 ### 5. Aggregate the validation result
 
-```bash
+```
 python pilot_table.py --runs_dir runs
 ```
 
-`pilot_table.py` reports mean ± 95% Student-t margin over the five seeds and
-writes `runs/pilot_table.txt`.
+`pilot_table.py` reports mean ± 95% Student-t margin over the five seeds and writes `runs/pilot_table.txt`.
 
-**Reference validation result** (five seeds, restored best epoch, threshold
-0.4):
+**Reference validation result** (five seeds, restored best epoch, threshold 0.4):
 
 | Metric | Value |
 | --- | --- |
@@ -110,32 +98,26 @@ writes `runs/pilot_table.txt`.
 | Accuracy (last seed) | **0.95** |
 | Macro-F1 (last seed) | **0.94** |
 
-The validation split has 874 images; one image is about 0.11 recall points. A
-successful reproduction should land within the reported margin; small
-differences are expected across GPUs and TensorFlow builds.
+The validation split has 874 images; one image is about 0.11 recall points. A successful reproduction should land within the reported margin; small differences are expected across GPUs and TensorFlow builds.
 
 ### 6. Score the test split once
 
-After the configuration is final, evaluate all five checkpoints on the frozen
-test split:
+After the configuration is final, evaluate all five checkpoints on the frozen test split:
 
-```bash
+```
 python eval.py \
   --model_name residual_cnn \
   --num_blocks 4 \
   --data_dir ../../../chest_xray_cache
 ```
 
-This writes `residual_cnn_b4.txt` and
-`residual_cnn_b4_confusion_matrix.png`. Report the mean ± 95% CI over the five
-checkpoints; do not tune anything on the test split.
+This writes `residual_cnn_b4.txt` and `residual_cnn_b4_confusion_matrix.png`. Report the mean ± 95% CI over the five checkpoints; do not tune anything on the test split.
 
 ### 7. ResNet-50 baseline
 
-The baseline uses ImageNet weights, a frozen backbone for two warm-up epochs,
-then fine-tuning from `conv5` with a 10× smaller learning rate:
+The baseline uses ImageNet weights, a frozen backbone for two warm-up epochs, then fine-tuning from `conv5` with a 10× smaller learning rate:
 
-```bash
+```
 for seed in 42 43 44 45 46; do
   python resnet50_2.py \
     --seed "$seed" \
@@ -149,9 +131,7 @@ for seed in 42 43 44 45 46; do
 done
 ```
 
-Each run writes `models/pneumonia_resnet50_seed<seed>.keras` and a validation
-record in `runs/`. Re-run `pilot_table.py` to put the baseline next to the
-custom models using the same seeds.
+Each run writes `models/pneumonia_resnet50_seed<seed>.keras` and a validation record in `runs/`. Re-run `pilot_table.py` to put the baseline next to the custom models using the same seeds.
 
 ## Data
 
@@ -174,36 +154,30 @@ Class balance in the frozen split:
 | val | 237 | 637 | 874 | 411 |
 | test | 236 | 632 | 868 | 421 |
 
-The split is patient-grouped: no patient (filename `person####` or
-`IM-####`) appears in more than one split. The test split is scored once, for
-the final configuration, on every seed.
+The split is patient-grouped: no patient (filename `person####` or `IM-####`) appears in more than one split. The test split is scored once, for the final configuration, on every seed.
 
 ## Configuration
 
-`config.yaml` records the settings used for the reference run: data paths,
-image size, model, optimizer, learning rate, batch size, epochs, early-stopping
-rule, augmentation, evaluation threshold, and the seed list. The entry points
-expose the run choices as command-line flags; the commands above pass the same
-values explicitly.
+`config.yaml` records the settings used for the reference run: data paths, image size, model, optimizer, learning rate, batch size, epochs, early-stopping rule, augmentation, evaluation threshold, and the seed list. The entry points expose the run choices as command-line flags; the commands above pass the same values explicitly.
 
 | Item | Value |
 | --- | --- |
 | Model | Residual CNN, 4 residual blocks, sigmoid head |
-| Input | 224 × 224, 1 channel, scaled to [0, 1] |
+| Input | 224 × 224, 1 channel, scaled to \[0, 1\] |
 | Optimizer · LR | AdamW (weight decay 1e-4, clipnorm 1.0) · 3×10⁻⁴ |
 | Loss | binary cross-entropy, label smoothing 0.1 |
 | Batch size · epochs | 64 · at most 30 |
 | Early stopping | `val_loss`, patience 8, restore best weights |
 | LR schedule | ReduceLROnPlateau on `val_auc`, factor 0.5, patience 5 |
-| Augmentation | brightness ±25.5, contrast [0.9, 1.1] |
+| Augmentation | brightness ±25.5, contrast \[0.9, 1.1\] |
 | Class weights | balanced, computed from the train split |
 | Decision threshold | 0.4 |
 | Seeds | 42, 43, 44, 45, 46 (S = 5) |
-| Environment | Python 3.10.22, TensorFlow 2.21.0, Keras 3.12.4 |
+| Environment | Python 3.12.15, TensorFlow 2.21.0, Keras 3.15.1 |
 
 ## Repository layout
 
-```text
+```
 README.md                    this file
 requirements.txt             pinned Python dependencies
 config.yaml                  recorded settings for the reference run
@@ -223,5 +197,4 @@ scripts/src/
 └── training_loop.sh         five-seed ConvNeXt b3 loop
 ```
 
-No model weights are committed. Checkpoints, run records, plots, and caches are
-written locally and are ignored by Git.
+No model weights are committed. Checkpoints, run records, plots, and caches are written locally and are ignored by Git.

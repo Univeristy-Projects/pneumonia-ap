@@ -10,15 +10,14 @@
 # Config values are installed as argparse defaults, so explicit CLI flags win.
 
 meta:
-  run_name: pneumonia_residual_cnn_b4
+  run_name: pneumonia_light_cnn
   seeds: [42, 43, 44, 45, 46]
-  reference_model: residual_cnn (4 blocks)
+  reference_model: light_cnn (6 conv layers, internal augmentation)
   baseline_model: resnet50 (two-stage fine-tune)
 
 train:
   data_dir: ../../../chest_xray_cache
-  model_name: residual_cnn
-  num_blocks: 4
+  model_name: light_cnn
   seed: 42
   epochs: 30
   batch_size: 64
@@ -28,14 +27,12 @@ train:
 
 validation:
   data_dir: ../../../chest_xray_cache
-  model_name: residual_cnn
-  num_blocks: 4
+  model_name: light_cnn
   batch_size: 32
 
 eval:
   data_dir: ../../../chest_xray_cache
-  model_name: residual_cnn
-  num_blocks: 4
+  model_name: light_cnn
   batch_size: 32
 
 pilot:
@@ -65,6 +62,11 @@ hyperparameters:
     brightness_delta: 25.5
     contrast: [0.9, 1.1]
     horizontal_flip: false
+  light_cnn_internal_augmentation:
+    enabled: true
+    random_rotation_fraction: 0.0333
+    random_zoom: 0.15
+    random_translation: 0.15
   early_stopping:
     monitor: val_loss
     mode: min

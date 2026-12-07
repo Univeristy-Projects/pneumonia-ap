@@ -2,7 +2,7 @@
 
 Binary classification of chest X-rays (**normal** vs **pneumonia**) with a patient-grouped, frozen train / validation / test split. The repository compares from-scratch CNNs (`simple_cnn`, `residual_cnn`, `convnext`, `light_cnn` in `models.py`) against a two-stage fine-tuned ResNet-50 baseline (`resnet50_2.py`).
 
-The reference model in this README is the **Residual CNN with 4 blocks** (`residual_cnn --num_blocks 4`), the strongest recorded from-scratch candidate on the validation split.
+The reference model in this README is **light_cnn** (`--model_name light_cnn`), the 6-conv-layer from-scratch CNN selected by the report's decision matrix. It has the best weighted score and the best validation recall, precision and ROC-AUC of the five candidates.
 
 ## Reproduce the main result
 
@@ -69,7 +69,7 @@ for seed in 42 43 44 45 46; do
 done
 ```
 
-`config.yaml` supplies the model, epochs, batch size, optimizer, learning rate, data path, and output directory; `--seed` overrides the single configured seed. Each run writes `models/pneumonia_residual_cnn_b4_seed<seed>.keras`, `runs/pneumonia_residual_cnn_b4_seed<seed>.json`, and its learning curves.
+`config.yaml` supplies the model (`light_cnn`), epochs, batch size, optimizer, learning rate, data path, and output directory; `--seed` overrides the single configured seed. Each run writes `models/pneumonia_light_cnn_seed<seed>.keras`, `runs/pneumonia_light_cnn_seed<seed>.json`, and its learning curves.
 
 ### 5. Aggregate the validation result
 
@@ -79,21 +79,16 @@ python pilot_table.py --config config.yaml
 
 `pilot_table.py` reports mean ± 95% Student-t margin over the five seeds and writes `runs/pilot_table.txt`.
 
-**Reference validation result** (five seeds, restored best epoch, threshold 0.4):
+**Reference validation result** (light_cnn, five seeds, restored best epoch, threshold 0.4):
 
 | Metric | Value |
 | --- | --- |
-| Recall (pneumonia) | **0.9830 ± 0.0059** |
-| Precision (pneumonia) | **0.9561 ± 0.0059** |
-| ROC-AUC | **0.9862 ± 0.0035** |
-
-**Last-seed classification report** (one run only; not a five-seed mean, so not
-comparable to the mean ± margin rows above):
-
-| Metric | Value |
-| --- | ---: |
-| Accuracy | 0.95 |
-| Macro-F1 | 0.94 |
+| Recall (pneumonia) | **0.9803 ± 0.0082** |
+| Precision (pneumonia) | **0.9742 ± 0.0084** |
+| ROC-AUC | **0.9924 ± 0.0013** |
+| Parameters | **387,953** |
+| GFLOPs | **1.01** |
+| Latency | **9.44 ms/image** |
 
 The validation split has 874 images, of which 637 are pneumonia. One pneumonia
 image is therefore about 0.16 recall points. A successful reproduction should land within the reported margin; small differences are expected across GPUs and TensorFlow builds.
@@ -106,7 +101,7 @@ After the configuration is final, evaluate all five checkpoints on the frozen te
 python eval.py --config config.yaml
 ```
 
-This writes `residual_cnn_b4.txt` and `residual_cnn_b4_confusion_matrix.png`. Report the mean ± 95% CI over the five checkpoints; do not tune anything on the test split.
+This writes `light_cnn.txt` and `light_cnn_confusion_matrix.png`. Report the mean ± 95% CI over the five checkpoints; do not tune anything on the test split.
 
 ### 7. ResNet-50 baseline
 
@@ -119,6 +114,17 @@ done
 ```
 
 `config.yaml` supplies the baseline hyperparameters; `--seed` overrides the configured seed. Each run writes `models/pneumonia_resnet50_seed<seed>.keras` and a validation record in `runs/`. Re-run `pilot_table.py --config config.yaml` to put the baseline next to the custom models using the same seeds.
+
+**Reference baseline validation result** (ResNet-50, five seeds, threshold 0.4):
+
+| Metric | Value |
+| --- | --- |
+| Recall (pneumonia) | **0.9759 ± 0.0035** |
+| Precision (pneumonia) | **0.9713 ± 0.0068** |
+| ROC-AUC | **0.9914 ± 0.0005** |
+
+light_cnn's recall overlaps the baseline, so the pilot supports an efficiency
+claim (much lower parameter count, FLOPs and latency), not a superiority claim.
 
 ## Data
 
@@ -159,14 +165,16 @@ The `hyperparameters` section is not read by the CLI; it records the fixed value
 
 | Item | Value |
 | --- | --- |
-| Model | Residual CNN, 4 residual blocks, sigmoid head |
+| Model | Light CNN, 6 conv layers, sigmoid head |
+| Parameters · GFLOPs · latency | 387,953 · 1.01 · 9.44 ms/image |
 | Input | 224 × 224, 1 channel, scaled to \[0, 1\] |
 | Optimizer · LR | AdamW (weight decay 1e-4, clipnorm 1.0) · 3×10⁻⁴ |
 | Loss | binary cross-entropy, label smoothing 0.1 |
 | Batch size · epochs | 64 · at most 30 |
 | Early stopping | `val_loss`, patience 8, restore best weights |
 | LR schedule | ReduceLROnPlateau on `val_auc`, factor 0.5, patience 5 |
-| Augmentation | brightness ±25.5, contrast \[0.9, 1.1\] |
+| Pipeline augmentation | brightness ±25.5, contrast \[0.9, 1.1\]; horizontal flip off |
+| Model-internal augmentation | rotation, zoom and translation inside `build_light_cnn` (`augment=True`) |
 | Class weights | balanced, computed from the train split |
 | Decision threshold | 0.4 |
 | Seeds | 42, 43, 44, 45, 46 (S = 5) |
@@ -175,8 +183,8 @@ The `hyperparameters` section is not read by the CLI; it records the fixed value
 ## Repository layout
 
 ```text
+README.md                    this file (repository root)
 scripts/src/
-├── README.md                this file
 ├── requirements.txt         pinned Python dependencies
 ├── config.yaml              executable config for train/validation/eval/pilot/baseline
 ├── config_utils.py          YAML loader that installs config values as argparse defaults

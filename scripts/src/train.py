@@ -187,7 +187,7 @@ def main():
     model.save(save_filename)
     print(f"[INFO] Model successfully saved to: {save_filename}")
 
-    # ---- pilot record: validation metrics at the restored best epoch (threshold 0.5) ----
+    # ---- pilot record: validation metrics at the restored best epoch (threshold 0.4) ----
     val_probs = model.predict(val_ds, verbose=0).ravel()
     val_pred = (val_probs >= 0.4).astype(int)
     h = history.history

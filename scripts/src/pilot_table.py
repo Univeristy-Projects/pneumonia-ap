@@ -86,7 +86,7 @@ def main():
         ])
     widths = [max(len(header[i]), *(len(r[i]) for r in rows)) for i in range(len(header))]
     line = lambda r: "  ".join(c.ljust(w) for c, w in zip(r, widths))
-    text = ["Validation metrics: mean ± 95% Student-t margin over seeds (threshold 0.5, restored best epoch)",
+    text = ["Validation metrics: mean ± 95% Student-t margin over seeds (threshold 0.4, restored best epoch)",
             "", line(header), line(["-" * w for w in widths])] + [line(r) for r in rows]
     (runs / "pilot_table.txt").write_text("\n".join(text) + "\n")
 

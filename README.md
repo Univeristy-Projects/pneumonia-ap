@@ -86,10 +86,17 @@ python pilot_table.py --config config.yaml
 | Recall (pneumonia) | **0.9830 ± 0.0059** |
 | Precision (pneumonia) | **0.9561 ± 0.0059** |
 | ROC-AUC | **0.9862 ± 0.0035** |
-| Accuracy (last seed) | **0.95** |
-| Macro-F1 (last seed) | **0.94** |
 
-The validation split has 874 images; one image is about 0.11 recall points. A successful reproduction should land within the reported margin; small differences are expected across GPUs and TensorFlow builds.
+**Last-seed classification report** (one run only; not a five-seed mean, so not
+comparable to the mean ± margin rows above):
+
+| Metric | Value |
+| --- | ---: |
+| Accuracy | 0.95 |
+| Macro-F1 | 0.94 |
+
+The validation split has 874 images, of which 637 are pneumonia. One pneumonia
+image is therefore about 0.16 recall points. A successful reproduction should land within the reported margin; small differences are expected across GPUs and TensorFlow builds.
 
 ### 6. Score the test split once
 

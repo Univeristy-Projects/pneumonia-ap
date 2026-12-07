@@ -195,7 +195,7 @@ scripts/src/
 ├── resnet50_2.py            two-stage ResNet-50 baseline
 ├── resnet_pilot.py          validation records for saved ResNet-50 checkpoints
 ├── sanity_ladder.py         five pipeline sanity checks
-└── training_loop.sh         five-seed ConvNeXt b3 loop
+└── training_loop.sh         five-seed training loop
 ```
 
 No model weights are committed. Checkpoints, run records, plots, and caches are written locally and are ignored by Git.

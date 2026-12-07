@@ -119,7 +119,7 @@ def parse_args():
     parser.add_argument("--batch_size", type=int, default=64)
     parser.add_argument("--data_dir", default="../../../chest_xray_cache")
     parser.add_argument("--model_name", type=str, default="simple_cnn", help="Model Architecture to train")
-    parser.add_argument("--num_blocks", type=int, default=2, help="Blocks for residual_cnn / depth of convnext stage 3")
+    parser.add_argument("--num_blocks", type=int, default=4, help="Blocks for residual_cnn / depth of convnext stage 3")
     parser.add_argument("--optimizer", type=str, default="adamw", help="Optimizer choice")
     parser.add_argument("--lr", type=float, default=3e-4, help="Learning rate")
     parser.add_argument("--runs_dir", default="runs", help="Where curves and pilot metrics are written")

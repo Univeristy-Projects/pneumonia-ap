@@ -10,6 +10,7 @@ import numpy as np
 import tensorflow as tf
 from sklearn.metrics import precision_score, recall_score, roc_auc_score
 
+from config_utils import use_config_defaults
 from loader import load_split
 from preprocess import build_dataset, class_weights
 from models import MODEL_REGISTRY
@@ -114,6 +115,7 @@ def save_curves(history, path, title):
 
 def parse_args():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--config", help="YAML config file; the [train] section supplies defaults")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--batch_size", type=int, default=64)
@@ -123,6 +125,8 @@ def parse_args():
     parser.add_argument("--optimizer", type=str, default="adamw", help="Optimizer choice")
     parser.add_argument("--lr", type=float, default=3e-4, help="Learning rate")
     parser.add_argument("--runs_dir", default="runs", help="Where curves and pilot metrics are written")
+    config_args, _ = parser.parse_known_args()
+    use_config_defaults(parser, config_args.config, "train")
     return parser.parse_args()
 
 

@@ -17,6 +17,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from config_utils import use_config_defaults
+
 try:
     from scipy.stats import t as student_t
 
@@ -47,10 +49,17 @@ def _mean_or_dash(values, fmt):
     return f"{np.mean(vals):{fmt}}" if vals else "—"
 
 
-def main():
+def parse_args():
     p = argparse.ArgumentParser()
+    p.add_argument("--config", help="YAML config file; the [pilot] section supplies defaults")
     p.add_argument("--runs_dir", default="runs")
-    args = p.parse_args()
+    config_args, _ = p.parse_known_args()
+    use_config_defaults(p, config_args.config, "pilot")
+    return p.parse_args()
+
+
+def main():
+    args = parse_args()
     runs = Path(args.runs_dir)
 
     groups = defaultdict(list)

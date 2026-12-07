@@ -14,6 +14,7 @@ import numpy as np
 import tensorflow as tf
 from sklearn.metrics import precision_score, recall_score, roc_auc_score
 
+from config_utils import use_config_defaults
 from loader import load_split
 from preprocess import build_dataset, class_weights
 
@@ -67,8 +68,9 @@ def latency_ms(model, runs=100):
     return float(np.median(times))
 
 
-def main():
+def parse_args():
     p = argparse.ArgumentParser()
+    p.add_argument("--config", help="YAML config file; the [baseline] section supplies defaults")
     p.add_argument("--data_dir", default="../../../chest_xray_cache")
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--batch_size", type=int, default=64)
@@ -80,7 +82,13 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--runs_dir", default="runs")
     p.add_argument("--output", default=None)
-    args = p.parse_args()
+    config_args, _ = p.parse_known_args()
+    use_config_defaults(p, config_args.config, "baseline")
+    return p.parse_args()
+
+
+def main():
+    args = parse_args()
     run_name = f"pneumonia_resnet50_seed{args.seed}"
     output_path = args.output or f"models/{run_name}.keras"
 

@@ -7,6 +7,7 @@ from scipy import stats
 from sklearn.metrics import classification_report, confusion_matrix, precision_score, recall_score, roc_auc_score,roc_curve
 import tensorflow as tf
 import glob
+from config_utils import use_config_defaults
 from loader import load_split
 from preprocess import build_dataset
 from models import LayerScale
@@ -144,10 +145,11 @@ def evaluate_multi_seed(data_dir: str, model_name: str, num_blocks: int = 2, bat
     plt.show()
 
 
-if __name__ == "__main__":
+def parse_args():
     parser = argparse.ArgumentParser(
         description="Multi-seed evaluation script with Student-t confidence intervals."
     )
+    parser.add_argument("--config", help="YAML config file; the [eval] section supplies defaults")
     parser.add_argument("--model_name", default="simple_cnn", help="Architecture name to evaluate")
     parser.add_argument("--num_blocks", type=int, default=2, help="Number of blocks if evaluating residual_cnn")
     parser.add_argument(
@@ -159,8 +161,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--batch_size", type=int, default=32, help="Batch size for evaluation."
     )
+    config_args, _ = parser.parse_known_args()
+    use_config_defaults(parser, config_args.config, "eval")
+    return parser.parse_args()
 
-    args = parser.parse_args()
+
+if __name__ == "__main__":
+    args = parse_args()
     evaluate_multi_seed(
         data_dir=args.data_dir,
         model_name=args.model_name,

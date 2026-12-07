@@ -4,16 +4,13 @@
 set -e
 
 echo "========================================"
-echo "Starting 5-Seed Training Pipeline (42-46)"
+echo "Starting 5-Seed Residual CNN Pipeline (42-46)"
 echo "========================================"
 
 for seed in {42..46}; do
 
-    python3 train.py \
-        --model_name convnext \
-        --num_blocks 3 \
-        --seed "$seed"
-        
+    python3 train.py --config config.yaml --seed "$seed"
+
     echo "Finished seed $seed successfully."
 done
 

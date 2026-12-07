@@ -15,6 +15,7 @@ from sklearn.metrics import (
 import tensorflow as tf
 import glob
 
+from config_utils import use_config_defaults
 from loader import load_split
 from preprocess import build_dataset
 from models import LayerScale  # Ensures custom layer registration is loaded
@@ -158,10 +159,11 @@ def evaluate_multi_seed_val(data_dir: str, model_name: str, num_blocks: int = 2,
     plt.close()
 
 
-if __name__ == "__main__":
+def parse_args():
     parser = argparse.ArgumentParser(
         description="Multi-seed VALIDATION evaluation script with Student-t confidence intervals."
     )
+    parser.add_argument("--config", help="YAML config file; the [validation] section supplies defaults")
     parser.add_argument("--model_name", default="simple_cnn", help="Architecture name to evaluate")
     parser.add_argument("--num_blocks", type=int, default=3, help="Number of blocks for residual_cnn / convnext")
     parser.add_argument(
@@ -173,8 +175,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--batch_size", type=int, default=32, help="Batch size for evaluation."
     )
+    config_args, _ = parser.parse_known_args()
+    use_config_defaults(parser, config_args.config, "validation")
+    return parser.parse_args()
 
-    args = parser.parse_args()
+
+if __name__ == "__main__":
+    args = parse_args()
     evaluate_multi_seed_val(
         data_dir=args.data_dir,
         model_name=args.model_name,

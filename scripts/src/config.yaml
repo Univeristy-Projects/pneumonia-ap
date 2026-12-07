@@ -1,36 +1,66 @@
-# Recorded settings for the reference Residual CNN result.
-# Paths are relative to scripts/src (run the commands from that directory).
-# The entry points expose these values as CLI flags; this file is the written
-# record used for the report's hyperparameter table.
+# Executable project config. Run commands from scripts/src.
+#
+# The scripts read one section each:
+#   python train.py      --config config.yaml   # [train]
+#   python validation.py --config config.yaml   # [validation]
+#   python eval.py       --config config.yaml   # [eval]
+#   python resnet50_2.py --config config.yaml   # [baseline]
+#   python pilot_table.py --config config.yaml  # [pilot]
+#
+# Config values are installed as argparse defaults, so explicit CLI flags win.
 
-run_name: pneumonia_residual_cnn_b4
-seeds: [42, 43, 44, 45, 46]
-
-data:
-  source: kaggle/chest-xray-pneumonia
-  raw_dir: ../../../chest_xray
-  cache_dir: ../../../chest_xray_cache
-  split_dir: splits.json
-  image_size: 224
-  channels: 1
-  splits: [train, val, test]
-
-model:
-  name: residual_cnn
-  num_blocks: 4
-  input_shape: [224, 224, 1]
-  output: sigmoid
+meta:
+  run_name: pneumonia_residual_cnn_b4
+  seeds: [42, 43, 44, 45, 46]
+  reference_model: residual_cnn (4 blocks)
+  baseline_model: resnet50 (two-stage fine-tune)
 
 train:
+  data_dir: ../../../chest_xray_cache
+  model_name: residual_cnn
+  num_blocks: 4
+  seed: 42
+  epochs: 30
+  batch_size: 64
   optimizer: adamw
   lr: 3.0e-4
-  weight_decay: 1.0e-4
-  clipnorm: 1.0
+  runs_dir: runs
+
+validation:
+  data_dir: ../../../chest_xray_cache
+  model_name: residual_cnn
+  num_blocks: 4
+  batch_size: 32
+
+eval:
+  data_dir: ../../../chest_xray_cache
+  model_name: residual_cnn
+  num_blocks: 4
+  batch_size: 32
+
+pilot:
+  runs_dir: runs
+
+baseline:
+  data_dir: ../../../chest_xray_cache
+  seed: 42
+  epochs: 30
+  batch_size: 64
+  lr: 1.0e-4
+  fine_tune_lr: 1.0e-5
+  warmup_epochs: 2
+  tau: 0.4
+  runs_dir: runs
+
+# Not read by the CLI; kept here for the report's hyperparameter table.
+hyperparameters:
+  image_size: 224
+  input_channels: 1
   loss: binary_crossentropy
   label_smoothing: 0.1
-  batch_size: 64
-  epochs: 30
   class_weights: balanced
+  weight_decay: 1.0e-4
+  clipnorm: 1.0
   augmentation:
     brightness_delta: 25.5
     contrast: [0.9, 1.1]
@@ -45,28 +75,8 @@ train:
     mode: max
     factor: 0.5
     patience: 5
-
-evaluation:
-  validation_split: val
-  test_split: test
-  batch_size: 32
-  threshold: 0.4
-  confidence: 0.95
-
-baseline:
-  name: resnet50
-  script: resnet50_2.py
-  weights: imagenet
-  input_channels: 3
-  optimizer: adamw
-  lr: 1.0e-4
-  fine_tune_lr: 1.0e-5
-  weight_decay: 1.0e-4
-  clipnorm: 1.0
-  loss: binary_crossentropy
-  label_smoothing: 0.0
-  batch_size: 64
-  epochs: 30
-  warmup_epochs: 2
-  fine_tune_from: conv5
-  threshold: 0.4
+  baseline:
+    weights: imagenet
+    dropout: 0.3
+    warmup_epochs: 2
+    fine_tune_from: conv5

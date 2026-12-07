@@ -1,20 +1,19 @@
-# Pneumonia Detection — Reproducibility Pack
+# Pneumonia Detection from Chest X-rays
 
-Binary classification of chest X-rays (**normal** vs **pneumonia**) with
-[PneumoniaNet](scripts/src/pneumonianet.py), a 50-layer CNN transcribed from
-Alsharif et al., *Electronics* 2021, 10, 2949, and a two-stage fine-tuned
-ResNet-50 baseline ([scripts/src/resnet50_2.py](scripts/src/resnet50_2.py)).
+Binary classification of chest X-rays (**normal** vs **pneumonia**) with a
+patient-grouped, frozen train / validation / test split. The repository compares
+from-scratch CNNs (`simple_cnn`, `residual_cnn`, `convnext`, `light_cnn` in
+[`models.py`](scripts/src/models.py)) against a two-stage fine-tuned ResNet-50
+baseline ([`resnet50_2.py`](scripts/src/resnet50_2.py)).
 
-Everything needed to rebuild the reported number is in this repository:
-`requirements.txt`, `config.yaml`, the frozen split manifest
-(`scripts/src/splits.json`), and the training/evaluation scripts.
+The reference model in this README is the **Residual CNN with 4 blocks**
+(`residual_cnn --num_blocks 4`), the strongest recorded from-scratch candidate
+on the validation split.
 
 ## Reproduce the main result
 
-≈ 15 min on a GPU; longer on CPU. Tested with Python 3.10.22 and the exact
-versions pinned in `requirements.txt`.
-
-Run all commands from `scripts/src`.
+Run all commands from `scripts/src`. The environment is pinned in
+`requirements.txt`; the exact settings are in `config.yaml`.
 
 ### 1. Install the environment
 
@@ -39,7 +38,8 @@ Arrange it as:
 └── test/{NORMAL,PNEUMONIA}/
 ```
 
-The frozen split is already stored in `splits.json`. **Do not re-split.**
+The frozen patient-grouped split is already in `splits.json`. **Do not
+re-split.**
 
 ### 3. Build the image cache
 
@@ -71,64 +71,87 @@ PY
 If `../../../chest_xray_cache/{train,val,test}/x.npy` already exists, skip this
 step.
 
-### 4. Train the main model
-
-```bash
-python train_pneumonianet.py \
-  --seed 42 \
-  --epochs 40 \
-  --batch_size 64 \
-  --optimizer adamw \
-  --lr 3e-4 \
-  --data_dir ../../../chest_xray_cache \
-  --threshold 0.4
-```
-
-This writes `models/pneumonia_pneumonianet_seed42.keras` and the run record
-`runs/pneumonia_pneumonianet_seed42.json`.
-
-### 5. Evaluate on the test split
-
-```bash
-python evaluate_pneumonianet.py \
-  --model_path models/pneumonia_pneumonianet_seed42.keras \
-  --data_dir ../../../chest_xray_cache \
-  --threshold 0.4 \
-  --runs_dir runs
-```
-
-**Expected result (seed 42, threshold 0.4, frozen test split of 868 images):**
-
-| Metric | Value |
-| --- | ---: |
-| ROC-AUC | **0.9855** |
-| F1 (pneumonia) | **0.9702** |
-| Precision (pneumonia) | **0.9612** |
-| Recall (pneumonia) | **0.9794** |
-| Accuracy | **0.9562** |
-
-Reference outputs from the seed-42 run (not committed; regenerate them with the
-commands above): `runs/pneumonia_pneumonianet_seed42_test_metrics.json` and
-`runs/pneumonia_pneumonianet_seed42_test_report.txt`.
-
-Small differences are expected across GPUs and TensorFlow builds. A successful
-reproduction should land within a few hundredths of these values.
-
-### 6. Repeat over the fixed seed list
-
-`config.yaml` fixes the seed list to **42, 43, 44, 45, 46** for every model:
+### 4. Train the five seeds
 
 ```bash
 for seed in 42 43 44 45 46; do
-  python train_pneumonianet.py --seed "$seed" \
-    --epochs 40 --batch_size 64 --optimizer adamw --lr 3e-4 \
-    --data_dir ../../../chest_xray_cache --threshold 0.4
+  python train.py \
+    --model_name residual_cnn \
+    --num_blocks 4 \
+    --seed "$seed" \
+    --epochs 30 \
+    --batch_size 64 \
+    --optimizer adamw \
+    --lr 3e-4 \
+    --data_dir ../../../chest_xray_cache
 done
 ```
 
-Evaluate each checkpoint, then report mean ± sd across the seeds. Use the same
-seed list for the ResNet-50 baseline; a gain is only meaningful if it is larger
-than the seed-to-seed spread.
+Each run writes `models/pneumonia_residual_cnn_b4_seed<seed>.keras`,
+`runs/pneumonia_residual_cnn_b4_seed<seed>.json`, and its learning curves.
+
+### 5. Aggregate the validation result
+
+```bash
+python pilot_table.py --runs_dir runs
+```
+
+`pilot_table.py` reports mean ± 95% Student-t margin over the five seeds and
+writes `runs/pilot_table.txt`.
+
+**Reference validation result** (five seeds, restored best epoch, threshold
+0.4):
+
+| Metric | Value |
+| --- | --- |
+| Recall (pneumonia) | **0.9830 ± 0.0059** |
+| Precision (pneumonia) | **0.9561 ± 0.0059** |
+| ROC-AUC | **0.9862 ± 0.0035** |
+| Accuracy (last seed) | **0.95** |
+| Macro-F1 (last seed) | **0.94** |
+
+The validation split has 874 images; one image is about 0.11 recall points. A
+successful reproduction should land within the reported margin; small
+differences are expected across GPUs and TensorFlow builds.
+
+### 6. Score the test split once
+
+After the configuration is final, evaluate all five checkpoints on the frozen
+test split:
+
+```bash
+python eval.py \
+  --model_name residual_cnn \
+  --num_blocks 4 \
+  --data_dir ../../../chest_xray_cache
+```
+
+This writes `residual_cnn_b4.txt` and
+`residual_cnn_b4_confusion_matrix.png`. Report the mean ± 95% CI over the five
+checkpoints; do not tune anything on the test split.
+
+### 7. ResNet-50 baseline
+
+The baseline uses ImageNet weights, a frozen backbone for two warm-up epochs,
+then fine-tuning from `conv5` with a 10× smaller learning rate:
+
+```bash
+for seed in 42 43 44 45 46; do
+  python resnet50_2.py \
+    --seed "$seed" \
+    --epochs 30 \
+    --batch_size 64 \
+    --lr 1e-4 \
+    --fine_tune_lr 1e-5 \
+    --warmup_epochs 2 \
+    --data_dir ../../../chest_xray_cache \
+    --tau 0.4
+done
+```
+
+Each run writes `models/pneumonia_resnet50_seed<seed>.keras` and a validation
+record in `runs/`. Re-run `pilot_table.py` to put the baseline next to the
+custom models using the same seeds.
 
 ## Data
 
@@ -157,63 +180,47 @@ the final configuration, on every seed.
 
 ## Configuration
 
-`config.yaml` is the single written record of the reported settings: data
-paths, image size, model, optimizer, learning rate, batch size, epochs,
-early-stopping rule, augmentation, evaluation threshold, and the seed list.
-The entry points expose the run choices (seed, epochs, batch size, optimizer,
-learning rate, threshold, data path) as command-line flags; architecture and
-loss constants live in the code. Both are recorded here and in the commands
-above.
-
-The hyperparameter summary for the report is copied from `config.yaml`:
+`config.yaml` records the settings used for the reference run: data paths,
+image size, model, optimizer, learning rate, batch size, epochs, early-stopping
+rule, augmentation, evaluation threshold, and the seed list. The entry points
+expose the run choices as command-line flags; the commands above pass the same
+values explicitly.
 
 | Item | Value |
 | --- | --- |
-| Model | PneumoniaNet (binary sigmoid head) |
+| Model | Residual CNN, 4 residual blocks, sigmoid head |
 | Input | 224 × 224, 1 channel, scaled to [0, 1] |
 | Optimizer · LR | AdamW (weight decay 1e-4, clipnorm 1.0) · 3×10⁻⁴ |
 | Loss | binary cross-entropy, label smoothing 0.1 |
-| Batch size · epochs | 64 · at most 40 |
-| Early stopping | `val_auc`, patience 10, restore best weights |
+| Batch size · epochs | 64 · at most 30 |
+| Early stopping | `val_loss`, patience 8, restore best weights |
 | LR schedule | ReduceLROnPlateau on `val_auc`, factor 0.5, patience 5 |
-| Augmentation | horizontal flip, brightness ±25.5, contrast [0.9, 1.1] |
+| Augmentation | brightness ±25.5, contrast [0.9, 1.1] |
 | Class weights | balanced, computed from the train split |
-| Decision threshold | 0.4 (Youden threshold also reported) |
+| Decision threshold | 0.4 |
 | Seeds | 42, 43, 44, 45, 46 (S = 5) |
 | Environment | Python 3.10.22, TensorFlow 2.21.0, Keras 3.12.4 |
-
-## Baseline
-
-The strongest baseline is a two-stage fine-tuned ResNet-50
-(`scripts/src/resnet50_2.py`): ImageNet weights, frozen backbone for 2 warm-up
-epochs, then fine-tuning from `conv5` with a 10× smaller learning rate.
-
-```bash
-python resnet50_2.py --seed 42 --epochs 30 --batch_size 64 \
-  --lr 1e-4 --fine_tune_lr 1e-5 --warmup_epochs 2 \
-  --data_dir ../../../chest_xray_cache --tau 0.4
-```
-
-It writes `models/pneumonia_resnet50_seed42.keras` and a validation record in
-`runs/`. Run it with the same seed list as the main model.
 
 ## Repository layout
 
 ```text
 README.md                    this file
 requirements.txt             pinned Python dependencies
-config.yaml                  every setting that changes the result
+config.yaml                  recorded settings for the reference run
 scripts/src/
 ├── splits.json              frozen train / val / test manifest
-├── preprocess_cli.py        build the 224/256 px cache, EDA, batch checks
-├── pneumonianet.py          PneumoniaNet architecture
-├── train_pneumonianet.py    main-result training entry point
-├── evaluate_pneumonianet.py test evaluation, threshold sweep, ROC/CM plots
-├── replicate_pneumonianet.py paper-protocol replication (256 px)
-├── train.py                 earlier model sweep (simple/residual/light CNN, ConvNeXt)
-├── eval.py                  multi-seed evaluation for the sweep
+├── dataset.py               patient grouping, duplicate removal, split audit
+├── preprocess.py            resize/cache, augmentation, class weights
+├── preprocess_cli.py        cache, EDA, batch checks
+├── models.py                simple / residual / ConvNeXt / light CNNs
+├── train.py                 single-seed training, validation record, curves
+├── validation.py            multi-seed validation report and confusion matrix
+├── eval.py                  multi-seed test report and confusion matrix
+├── pilot_table.py           mean ± 95% margin across seeds
 ├── resnet50_2.py            two-stage ResNet-50 baseline
-└── sanity_ladder.py         five pipeline sanity checks
+├── resnet_pilot.py          validation records for saved ResNet-50 checkpoints
+├── sanity_ladder.py         five pipeline sanity checks
+└── training_loop.sh         five-seed ConvNeXt b3 loop
 ```
 
 No model weights are committed. Checkpoints, run records, plots, and caches are

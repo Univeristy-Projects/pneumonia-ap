@@ -1,9 +1,9 @@
-# Authoritative settings for the reported PneumoniaNet result.
+# Recorded settings for the reference Residual CNN result.
 # Paths are relative to scripts/src (run the commands from that directory).
-# The entry points expose these values as CLI flags; this file records the
-# exact settings used for the reference run and the hyperparameter table.
+# The entry points expose these values as CLI flags; this file is the written
+# record used for the report's hyperparameter table.
 
-run_name: pneumonia_pneumonianet
+run_name: pneumonia_residual_cnn_b4
 seeds: [42, 43, 44, 45, 46]
 
 data:
@@ -16,10 +16,10 @@ data:
   splits: [train, val, test]
 
 model:
-  name: pneumonianet
+  name: residual_cnn
+  num_blocks: 4
   input_shape: [224, 224, 1]
   output: sigmoid
-  initializer: glorot_uniform
 
 train:
   optimizer: adamw
@@ -29,16 +29,16 @@ train:
   loss: binary_crossentropy
   label_smoothing: 0.1
   batch_size: 64
-  epochs: 40
+  epochs: 30
   class_weights: balanced
   augmentation:
-    horizontal_flip: true
     brightness_delta: 25.5
     contrast: [0.9, 1.1]
+    horizontal_flip: false
   early_stopping:
-    monitor: val_auc
-    mode: max
-    patience: 10
+    monitor: val_loss
+    mode: min
+    patience: 8
     restore_best_weights: true
   reduce_lr:
     monitor: val_auc
@@ -47,21 +47,24 @@ train:
     patience: 5
 
 evaluation:
-  split: test
-  batch_size: 64
+  validation_split: val
+  test_split: test
+  batch_size: 32
   threshold: 0.4
-  report_youden_threshold: true
-  bootstrap_resamples: 1000
+  confidence: 0.95
 
 baseline:
   name: resnet50
   script: resnet50_2.py
   weights: imagenet
+  input_channels: 3
   optimizer: adamw
   lr: 1.0e-4
   fine_tune_lr: 1.0e-5
   weight_decay: 1.0e-4
   clipnorm: 1.0
+  loss: binary_crossentropy
+  label_smoothing: 0.0
   batch_size: 64
   epochs: 30
   warmup_epochs: 2

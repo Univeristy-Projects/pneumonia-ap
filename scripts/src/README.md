@@ -178,10 +178,11 @@ The split is patient-grouped: no patient (filename `person####` or `IM-####`) ap
 ## Repository layout
 
 ```
+
 README.md                    this file
-requirements.txt             pinned Python dependencies
-config.yaml                  recorded settings for the reference run
 scripts/src/
+├──requirements.txt             pinned Python dependencies
+├──config.yaml                  recorded settings for the reference run
 ├── splits.json              frozen train / val / test manifest
 ├── dataset.py               patient grouping, duplicate removal, split audit
 ├── preprocess.py            resize/cache, augmentation, class weights

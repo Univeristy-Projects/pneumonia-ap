@@ -40,17 +40,17 @@ def evaluate_multi_seed(data_dir: str, model_name: str, num_blocks: int = 2, bat
     xts, yts = load_split(data_dir, "test")
     test_ds = build_dataset(xts, yts, batch_size=batch_size)
     block_based_models = ["residual_cnn", "convnext"]
-    if args.model_name in block_based_models:
-        file_pattern = f"models/pneumonia_{args.model_name}_b{args.num_blocks}_seed*.keras"
+    if model_name in block_based_models:
+        file_pattern = f"models/pneumonia_{model_name}_b{num_blocks}_seed*.keras"
     else:
-        file_pattern = f"models/pneumonia_{args.model_name}_seed*.keras"
+        file_pattern = f"models/pneumonia_{model_name}_seed*.keras"
 
     model_paths = sorted(glob.glob(file_pattern))
 
     if not model_paths:
         raise FileNotFoundError(f"No model files found matching pattern: {file_pattern}")
 
-    print(f"Found {len(model_paths)} models to evaluate for architecture: {args.model_name}")
+    print(f"Found {len(model_paths)} models to evaluate for architecture: {model_name}")
 
     recalls = []
     precisions = []
@@ -386,14 +386,43 @@ def honest_analysis(ra, rb, ablation_runs, main_name, base_name, tau_rule, B, se
     return res
 
 
+def save_runs(runs, name, pred_dir):
+    Path(pred_dir).mkdir(exist_ok=True)
+    for run in runs:
+        np.savez_compressed(Path(pred_dir) / f"{name}_seed{run['seed']}.npz", **run)
+    print(f"Saved {len(runs)} prediction files for {name} to {pred_dir}")
+
+
+def load_runs(name, pred_dir):
+    files = sorted(glob.glob(str(Path(pred_dir) / f"{name}_seed*.npz")))
+    if not files:
+        raise FileNotFoundError(f"No saved predictions for {name} in {pred_dir}")
+    runs = []
+    for f in files:
+        data = np.load(f, allow_pickle=False)
+        run = {k: data[k] for k in data.files}
+        run["seed"] = int(run["seed"])
+        runs.append(run)
+    return sorted(runs, key=lambda r: r["seed"])
+
+
 def run_honest(args):
     main_pattern = args.main_pattern or f"models/pneumonia_{args.model_name}_seed*.keras"
-    ra = collect_runs(main_pattern, args.data_dir, args.splits_json, args.batch_size)
-    rb = collect_runs(args.baseline_pattern, args.data_dir, args.splits_json, args.batch_size)
+
+    def get(name, pattern, with_test=True):
+        if args.load_preds:
+            return load_runs(name, args.load_preds)
+        runs = collect_runs(pattern, args.data_dir, args.splits_json, args.batch_size, with_test)
+        if args.save_preds:
+            save_runs(runs, name, args.save_preds)
+        return runs
+
+    ra = get(args.model_name, main_pattern)
+    rb = get(args.baseline_name, args.baseline_pattern)
     abl = {}
     for item in args.ablation or []:
         name, pattern = item.split("=", 1)
-        abl[name] = collect_runs(pattern, args.data_dir, args.splits_json, args.batch_size, with_test=False)
+        abl[name] = get(name, pattern, with_test=False)
     honest_analysis(ra, rb, abl, args.model_name, args.baseline_name, args.tau_rule, args.B, args.bootstrap_seed, args.out)
 
 
@@ -422,6 +451,8 @@ def parse_args():
     parser.add_argument("--tau_rule", default="youden", help="youden or recall:0.98")
     parser.add_argument("--B", type=int, default=2000, help="Bootstrap replicates")
     parser.add_argument("--bootstrap_seed", type=int, default=0)
+    parser.add_argument("--save_preds", default=None, help="Directory to save per-seed probabilities (.npz) while predicting")
+    parser.add_argument("--load_preds", default=None, help="Directory of saved .npz predictions; skips loading models and predicting")
     parser.add_argument("--out", default="honest_out")
     config_args, _ = parser.parse_known_args()
     use_config_defaults(parser, config_args.config, "eval")

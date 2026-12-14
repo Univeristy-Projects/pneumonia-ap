@@ -151,7 +151,7 @@ def evaluate_multi_seed(data_dir: str, model_name: str, num_blocks: int = 2, bat
 
 # ---------------------------------------------------------------------------
 # Honest-results analysis: calibration (T, tau*), ECE, grouped bootstrap CIs,
-# paired difference, reliability plot, validation-only ablations.
+# paired difference, reliability plot, test-set ablation variants.
 # ---------------------------------------------------------------------------
 
 def logit(p):
@@ -356,15 +356,22 @@ def honest_analysis(ra, rb, ablation_runs, main_name, base_name, tau_rule, B, se
     fig.savefig(out / "reliability.png", dpi=200)
     plt.close(fig)
 
-    base_v = [metrics(sigmoid(logit(r["p_val"]) / Ta), r["y_val"], taua)[0] for r in ra]
+    main_recall = [r["recall"] for r in ta]
     variants = []
     for name, rv in ablation_runs.items():
-        v = [metrics(sigmoid(logit(r["p_val"]) / Ta), r["y_val"], taua)[0] for r in rv]
-        delta = float(np.mean(v) - np.mean(base_v))
-        variants.append(dict(name=name, recall_mean=float(np.mean(v)), recall_sd=sd(v), delta=delta,
-                             reading="noise (smaller than seed spread)" if abs(delta) < max(sd(v), sd(base_v)) else "larger than seed spread"))
-    res["ablations_validation"] = dict(reference_recall_mean=float(np.mean(base_v)),
-                                       reference_recall_sd=sd(base_v), variants=variants)
+        Tv, tauv = calibrate(rv, tau_rule)
+        tv = seed_table(rv, Tv, tauv)
+        rec = [r["recall"] for r in tv]
+        boot = bootstrap(ra, rv, Ta, taua, Tv, tauv, B, rng, "recall")
+        delta = float(np.mean(main_recall) - np.mean(rec))
+        variants.append(dict(
+            name=name, seeds=len(rv), T=Tv, tau=tauv,
+            recall_mean=float(np.mean(rec)), recall_sd=sd(rec),
+            precision_mean=summarize(tv, "precision")[0], precision_sd=summarize(tv, "precision")[1],
+            auc_mean=summarize(tv, "auc")[0], auc_sd=summarize(tv, "auc")[1],
+            delta_main_minus_variant=delta, delta_ci=boot["delta_ci"], p=boot["p"],
+            reading="smaller than seed spread (noise)" if abs(delta) < max(sd(rec), sd(main_recall)) else "larger than seed spread"))
+    res["ablations_test"] = variants
     json.dump(res, open(out / "results.json", "w"), indent=2)
 
     f = lambda d, k, n=4: f"{d[k]['mean']:.{n}f} ± {d[k]['sd']:.{n}f}"
@@ -378,9 +385,10 @@ def honest_analysis(ra, rb, ablation_runs, main_name, base_name, tau_rule, B, se
         p_txt = ("< " + format(1 / d["B"], ".4f")) if d["p"] == 0 else format(d["p"], ".3f")
         lines.append(f"| {k} | [{d['main_ci'][0]:.4f}, {d['main_ci'][1]:.4f}] | [{d['base_ci'][0]:.4f}, {d['base_ci'][1]:.4f}] | [{d['delta_ci'][0]:.4f}, {d['delta_ci'][1]:.4f}] | {p_txt} |")
     if variants:
-        lines += ["", "| Ablation (validation) | Recall | Delta vs main | Reading |", "|---|---|---|---|"]
+        lines += ["", f"Ablations on the test set (each variant calibrated on its own validation predictions; reference {main_name} recall {res['main']['recall']['mean']:.4f} ± {res['main']['recall']['sd']:.4f})", "",
+                  "| Variant | Recall | Precision | ROC-AUC | Delta recall (main - variant) | Delta 95% CI | Reading |", "|---|---|---|---|---|---|---|"]
         for v in variants:
-            lines.append(f"| {v['name']} | {v['recall_mean']:.4f} ± {v['recall_sd']:.4f} | {v['delta']:+.4f} | {v['reading']} |")
+            lines.append(f"| {v['name']} | {v['recall_mean']:.4f} ± {v['recall_sd']:.4f} | {v['precision_mean']:.4f} ± {v['precision_sd']:.4f} | {v['auc_mean']:.4f} ± {v['auc_sd']:.4f} | {v['delta_main_minus_variant']:+.4f} | [{v['delta_ci'][0]:+.4f}, {v['delta_ci'][1]:+.4f}] | {v['reading']} |")
     (out / "results.md").write_text("\n".join(lines) + "\n", encoding="utf8")
     print("\n".join(lines))
     return res
@@ -422,7 +430,7 @@ def run_honest(args):
     abl = {}
     for item in args.ablation or []:
         name, pattern = item.split("=", 1)
-        abl[name] = get(name, pattern, with_test=False)
+        abl[name] = get(name, pattern)
     honest_analysis(ra, rb, abl, args.model_name, args.baseline_name, args.tau_rule, args.B, args.bootstrap_seed, args.out)
 
 
@@ -446,7 +454,7 @@ def parse_args():
     parser.add_argument("--main_pattern", default=None, help="Glob for the main model files (default: models/pneumonia_<model_name>_seed*.keras)")
     parser.add_argument("--baseline_pattern", default="models/pneumonia_resnet50_seed*.keras")
     parser.add_argument("--baseline_name", default="resnet50")
-    parser.add_argument("--ablation", action="append", help="NAME=GLOB for a validation-only ablation variant; repeat for each variant")
+    parser.add_argument("--ablation", action="append", help="NAME=GLOB for an ablation variant, scored on the test set like the main model; repeat for each variant")
     parser.add_argument("--splits_json", default="splits.json")
     parser.add_argument("--tau_rule", default="youden", help="youden or recall:0.98")
     parser.add_argument("--B", type=int, default=2000, help="Bootstrap replicates")

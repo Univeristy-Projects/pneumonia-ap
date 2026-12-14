@@ -170,7 +170,9 @@ def fit_temperature(z, y):
     return float(optimize.minimize_scalar(nll, bounds=(0.05, 20), method="bounded").x)
 
 
-def fit_tau(p, y, rule):
+def fit_tau(p, y, rule, T=1.0):
+    if rule.startswith("fixed:"):
+        return float(sigmoid(logit(np.array(float(rule.split(":")[1]))) / T))
     if rule == "youden":
         fpr, tpr, thr = roc_curve(y, p)
         return float(thr[np.argmax(tpr - fpr)])
@@ -214,7 +216,7 @@ def pooled_val(runs):
 def calibrate(runs, rule):
     p, y = pooled_val(runs)
     T = fit_temperature(logit(p), y)
-    tau = fit_tau(sigmoid(logit(p) / T), y, rule)
+    tau = fit_tau(sigmoid(logit(p) / T), y, rule, T)
     return T, tau
 
 
@@ -279,8 +281,8 @@ def reliability(ax, runs, T, title, bins=10):
 def collect_runs(pattern, data_dir, splits_json, batch_size, with_test=True):
     xv, yv = load_split(data_dir, "val")
     xt, yt = load_split(data_dir, "test")
-    gv = groups_for(splits_json, "val", yv)
-    gt = groups_for(splits_json, "test", yt)
+    gv = groups_for(splits_json, "val", yv, data_dir)
+    gt = groups_for(splits_json, "test", yt, data_dir)
     paths = sorted(glob.glob(pattern))
     if not paths:
         raise FileNotFoundError(f"No model files found matching pattern: {pattern}")
@@ -319,13 +321,26 @@ def latency_ms(model, runs=100):
     return float(np.median(times))
 
 
-def groups_for(splits_json, split, labels):
+def groups_for(splits_json, split, labels, data_dir="../../../chest_xray_cache", size=224):
     records = json.load(open(splits_json))["records"]
-    records = sorted((r for r in records if r["split"] == split), key=lambda r: r["path"])
-    if len(records) != len(labels) or any(r["label"] != int(l) for r, l in zip(records, labels)):
-        print(f"[WARN] {split}: splits.json order does not match the cache; bootstrap will resample images, not patients")
+    by_path = {r["path"]: r for r in records if r["split"] == split}
+    shared = Path(data_dir) / f"size_{size}" / f"{split}.npz"
+    if shared.is_file():
+        with np.load(shared) as d:
+            paths = [str(p) for p in d["paths"]]
+        if len(paths) == len(labels) and all(p in by_path and by_path[p]["label"] == int(l) for p, l in zip(paths, labels)):
+            return np.array([by_path[p]["group"] for p in paths])
+    ordered = sorted(by_path.values(), key=lambda r: r["path"])
+    if len(ordered) != len(labels):
+        print(f"[WARN] {split}: the cache has {len(labels)} images but splits.json lists {len(ordered)}; "
+              "the cache was not built from this splits.json, so patients cannot be matched. Bootstrap resamples images.")
         return None
-    return np.array([r["group"] for r in records])
+    bad = next((i for i, (r, l) in enumerate(zip(ordered, labels)) if r["label"] != int(l)), None)
+    if bad is not None:
+        print(f"[WARN] {split}: same size ({len(labels)}) but the labels first differ at index {bad}; the cache order is not "
+              "the splits.json order. Bootstrap resamples images, not patients.")
+        return None
+    return np.array([r["group"] for r in ordered])
 
 
 def honest_analysis(ra, rb, ablation_runs, main_name, base_name, tau_rule, B, seed, out_dir):
@@ -475,7 +490,7 @@ def parse_args():
     parser.add_argument("--all_models", action="store_true", help="Also evaluate every other model found in --models_dir (or in --load_preds) on the test set")
     parser.add_argument("--models_dir", default="models")
     parser.add_argument("--splits_json", default="splits.json")
-    parser.add_argument("--tau_rule", default="youden", help="youden or recall:0.98")
+    parser.add_argument("--tau_rule", default="youden", help="youden, recall:0.98 (highest threshold reaching that validation recall) or fixed:0.4 (raw threshold, as in the old eval)")
     parser.add_argument("--B", type=int, default=2000, help="Bootstrap replicates")
     parser.add_argument("--bootstrap_seed", type=int, default=0)
     parser.add_argument("--save_preds", default=None, help="Directory to save per-seed probabilities (.npz) while predicting")

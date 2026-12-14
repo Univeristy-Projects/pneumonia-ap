@@ -7,6 +7,10 @@ from scipy import stats
 from sklearn.metrics import classification_report, confusion_matrix, precision_score, recall_score, roc_auc_score,roc_curve
 import tensorflow as tf
 import glob
+import json
+import re
+import time
+from scipy import optimize
 from config_utils import use_config_defaults
 from loader import load_split
 from preprocess import build_dataset
@@ -145,6 +149,254 @@ def evaluate_multi_seed(data_dir: str, model_name: str, num_blocks: int = 2, bat
     plt.show()
 
 
+# ---------------------------------------------------------------------------
+# Honest-results analysis: calibration (T, tau*), ECE, grouped bootstrap CIs,
+# paired difference, reliability plot, validation-only ablations.
+# ---------------------------------------------------------------------------
+
+def logit(p):
+    p = np.clip(p, 1e-7, 1 - 1e-7)
+    return np.log(p / (1 - p))
+
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+
+def fit_temperature(z, y):
+    def nll(t):
+        q = np.clip(sigmoid(z / t), 1e-12, 1 - 1e-12)
+        return -np.mean(y * np.log(q) + (1 - y) * np.log(1 - q))
+    return float(optimize.minimize_scalar(nll, bounds=(0.05, 20), method="bounded").x)
+
+
+def fit_tau(p, y, rule):
+    if rule == "youden":
+        fpr, tpr, thr = roc_curve(y, p)
+        return float(thr[np.argmax(tpr - fpr)])
+    target = float(rule.split(":")[1])
+    best = None
+    for t in np.unique(np.round(p, 4)):
+        yhat = p >= t
+        rec = yhat[y == 1].mean()
+        if rec >= target:
+            best = float(t)
+    return best if best is not None else float(p.min())
+
+
+def ece(p, y, bins=15):
+    edges = np.linspace(0, 1, bins + 1)
+    idx = np.clip(np.digitize(p, edges[1:-1]), 0, bins - 1)
+    total = 0.0
+    for b in range(bins):
+        m = idx == b
+        if m.any():
+            total += m.mean() * abs(p[m].mean() - y[m].mean())
+    return float(total)
+
+
+def metrics(p, y, tau):
+    yhat = (p >= tau).astype(int)
+    rec = recall_score(y, yhat, pos_label=1, zero_division=0)
+    prec = precision_score(y, yhat, pos_label=1, zero_division=0)
+    auc = roc_auc_score(y, p) if len(np.unique(y)) == 2 else float("nan")
+    return rec, prec, auc
+
+
+def sd(v):
+    return float(np.std(v, ddof=1)) if len(v) > 1 else 0.0
+
+
+def pooled_val(runs):
+    return np.concatenate([r["p_val"] for r in runs]), np.concatenate([r["y_val"] for r in runs])
+
+
+def calibrate(runs, rule):
+    p, y = pooled_val(runs)
+    T = fit_temperature(logit(p), y)
+    tau = fit_tau(sigmoid(logit(p) / T), y, rule)
+    return T, tau
+
+
+def seed_table(runs, T, tau, key="test"):
+    rows = []
+    for r in runs:
+        p_raw, y = r[f"p_{key}"], r[f"y_{key}"]
+        p_cal = sigmoid(logit(p_raw) / T)
+        rec, prec, auc = metrics(p_cal, y, tau)
+        rows.append(dict(seed=int(r["seed"]), recall=rec, precision=prec, auc=auc,
+                         ece_raw=ece(p_raw, y), ece_cal=ece(p_cal, y), latency=float(r["latency_ms"])))
+    return rows
+
+
+def summarize(rows, field):
+    v = [r[field] for r in rows]
+    return float(np.mean(v)), sd(v)
+
+
+def bootstrap(runs_a, runs_b, Ta, taua, Tb, taub, B, rng, field="recall"):
+    y = runs_a[0]["y_test"]
+    g = runs_a[0].get("g_test")
+    units = np.unique(g) if g is not None else np.arange(len(y))
+    members = {u: np.where(g == u)[0] for u in units} if g is not None else None
+    pa = [sigmoid(logit(r["p_test"]) / Ta) for r in runs_a]
+    pb = [sigmoid(logit(r["p_test"]) / Tb) for r in runs_b]
+    idx_of = {"recall": 0, "precision": 1, "auc": 2}[field]
+    A, Bv, D = [], [], []
+    for _ in range(B):
+        pick = rng.choice(units, len(units), replace=True)
+        ix = np.concatenate([members[u] for u in pick]) if members else pick
+        yy = y[ix]
+        if len(np.unique(yy)) < 2:
+            continue
+        a = np.mean([metrics(p[ix], yy, taua)[idx_of] for p in pa])
+        b = np.mean([metrics(p[ix], yy, taub)[idx_of] for p in pb])
+        A.append(a); Bv.append(b); D.append(a - b)
+    A, Bv, D = map(np.array, (A, Bv, D))
+    ci = lambda v: [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))]
+    p_two = float(min(1.0, 2 * min((D <= 0).mean(), (D >= 0).mean())))
+    return dict(main_ci=ci(A), base_ci=ci(Bv), delta_ci=ci(D), delta_mean=float(D.mean()), p=p_two, B=int(len(D)))
+
+
+def reliability(ax, runs, T, title, bins=10):
+    p = np.concatenate([sigmoid(logit(r["p_test"]) / T) for r in runs])
+    y = np.concatenate([r["y_test"] for r in runs])
+    edges = np.linspace(0, 1, bins + 1)
+    idx = np.clip(np.digitize(p, edges[1:-1]), 0, bins - 1)
+    xs, ys, ns = [], [], []
+    for b in range(bins):
+        m = idx == b
+        if m.sum() >= 5:
+            xs.append(p[m].mean()); ys.append(y[m].mean()); ns.append(m.sum())
+    ax.plot([0, 1], [0, 1], "--", color="gray", lw=1)
+    ax.plot(xs, ys, "o-", ms=4)
+    ax.set_xlabel("Mean predicted probability")
+    ax.set_title(title, fontsize=9)
+    ax.set_xlim(0, 1); ax.set_ylim(0, 1)
+
+
+
+def collect_runs(pattern, data_dir, splits_json, batch_size, with_test=True):
+    xv, yv = load_split(data_dir, "val")
+    xt, yt = load_split(data_dir, "test")
+    gv = groups_for(splits_json, "val", yv)
+    gt = groups_for(splits_json, "test", yt)
+    paths = sorted(glob.glob(pattern))
+    if not paths:
+        raise FileNotFoundError(f"No model files found matching pattern: {pattern}")
+    runs = []
+    for path in paths:
+        print(f"Predicting with {path}...")
+        model = tf.keras.models.load_model(path, custom_objects={"LayerScale": LayerScale})
+        run = dict(seed=int(re.search(r"seed(\d+)", path).group(1)), latency_ms=latency_ms(model),
+                   params=int(model.count_params()), y_val=yv.astype(int),
+                   p_val=predict_probs(model, xv, yv, batch_size))
+        if gv is not None:
+            run["g_val"] = gv
+        if with_test:
+            run.update(y_test=yt.astype(int), p_test=predict_probs(model, xt, yt, batch_size))
+            if gt is not None:
+                run["g_test"] = gt
+        runs.append(run)
+    runs.sort(key=lambda r: r["seed"])
+    return runs
+
+
+def predict_probs(model, x, y, batch_size):
+    ds = build_dataset(x, y, batch_size=batch_size)
+    return model.predict(ds, verbose=0).ravel().astype("float64")
+
+
+def latency_ms(model, runs=100):
+    x = np.zeros((1, *model.input_shape[1:]), dtype="float32")
+    for _ in range(10):
+        model(x, training=False)
+    times = []
+    for _ in range(runs):
+        t = time.perf_counter()
+        model(x, training=False).numpy()
+        times.append((time.perf_counter() - t) * 1000)
+    return float(np.median(times))
+
+
+def groups_for(splits_json, split, labels):
+    records = json.load(open(splits_json))["records"]
+    records = sorted((r for r in records if r["split"] == split), key=lambda r: r["path"])
+    if len(records) != len(labels) or any(r["label"] != int(l) for r, l in zip(records, labels)):
+        print(f"[WARN] {split}: splits.json order does not match the cache; bootstrap will resample images, not patients")
+        return None
+    return np.array([r["group"] for r in records])
+
+
+def honest_analysis(ra, rb, ablation_runs, main_name, base_name, tau_rule, B, seed, out_dir):
+    out = Path(out_dir)
+    out.mkdir(exist_ok=True)
+    rng = np.random.default_rng(seed)
+    Ta, taua = calibrate(ra, tau_rule)
+    Tb, taub = calibrate(rb, tau_rule)
+    ta, tb = seed_table(ra, Ta, taua), seed_table(rb, Tb, taub)
+
+    res = dict(seeds=dict(main=[int(r["seed"]) for r in ra], baseline=[int(r["seed"]) for r in rb]),
+               calibration=dict(main=dict(T=Ta, tau=taua), baseline=dict(T=Tb, tau=taub), tau_rule=tau_rule),
+               grouped_bootstrap=ra[0].get("g_test") is not None)
+    for tag, tab, runs in (("main", ta, ra), ("baseline", tb, rb)):
+        res[tag] = {f: dict(zip(("mean", "sd"), summarize(tab, f))) for f in
+                    ("recall", "precision", "auc", "ece_raw", "ece_cal", "latency")}
+        res[tag]["per_seed"] = tab
+        res[tag]["params"] = int(runs[0]["params"])
+    res["bootstrap"] = {f: bootstrap(ra, rb, Ta, taua, Tb, taub, B, rng, f) for f in ("recall", "precision", "auc")}
+    if len(ta) == len(tb):
+        res["paired_t_over_seeds_recall"] = float(stats.ttest_rel([r["recall"] for r in ta], [r["recall"] for r in tb]).pvalue)
+
+    fig, axs = plt.subplots(1, 2, figsize=(6.4, 3.0), sharey=True)
+    reliability(axs[0], ra, Ta, f"{main_name} (T = {Ta:.2f})")
+    reliability(axs[1], rb, Tb, f"{base_name} (T = {Tb:.2f})")
+    axs[0].set_ylabel("Observed pneumonia fraction")
+    fig.tight_layout()
+    fig.savefig(out / "reliability.png", dpi=200)
+    plt.close(fig)
+
+    base_v = [metrics(sigmoid(logit(r["p_val"]) / Ta), r["y_val"], taua)[0] for r in ra]
+    variants = []
+    for name, rv in ablation_runs.items():
+        v = [metrics(sigmoid(logit(r["p_val"]) / Ta), r["y_val"], taua)[0] for r in rv]
+        delta = float(np.mean(v) - np.mean(base_v))
+        variants.append(dict(name=name, recall_mean=float(np.mean(v)), recall_sd=sd(v), delta=delta,
+                             reading="noise (smaller than seed spread)" if abs(delta) < max(sd(v), sd(base_v)) else "larger than seed spread"))
+    res["ablations_validation"] = dict(reference_recall_mean=float(np.mean(base_v)),
+                                       reference_recall_sd=sd(base_v), variants=variants)
+    json.dump(res, open(out / "results.json", "w"), indent=2)
+
+    f = lambda d, k, n=4: f"{d[k]['mean']:.{n}f} ± {d[k]['sd']:.{n}f}"
+    lines = ["| Model | Recall | Precision | ROC-AUC | ECE raw | ECE calibrated | Latency ms |", "|---|---|---|---|---|---|---|"]
+    for tag, name in (("main", main_name), ("baseline", base_name)):
+        d = res[tag]
+        lines.append(f"| {name} | {f(d,'recall')} | {f(d,'precision')} | {f(d,'auc')} | {f(d,'ece_raw')} | {f(d,'ece_cal')} | {f(d,'latency',2)} |")
+    lines += ["", f"T and tau* fitted on pooled validation predictions ({tau_rule}): {main_name} T={Ta:.3f}, tau*={taua:.3f}; {base_name} T={Tb:.3f}, tau*={taub:.3f}", "",
+              "| Metric | Main 95% CI | Baseline 95% CI | Delta* 95% CI | paired p |", "|---|---|---|---|---|"]
+    for k, d in res["bootstrap"].items():
+        p_txt = ("< " + format(1 / d["B"], ".4f")) if d["p"] == 0 else format(d["p"], ".3f")
+        lines.append(f"| {k} | [{d['main_ci'][0]:.4f}, {d['main_ci'][1]:.4f}] | [{d['base_ci'][0]:.4f}, {d['base_ci'][1]:.4f}] | [{d['delta_ci'][0]:.4f}, {d['delta_ci'][1]:.4f}] | {p_txt} |")
+    if variants:
+        lines += ["", "| Ablation (validation) | Recall | Delta vs main | Reading |", "|---|---|---|---|"]
+        for v in variants:
+            lines.append(f"| {v['name']} | {v['recall_mean']:.4f} ± {v['recall_sd']:.4f} | {v['delta']:+.4f} | {v['reading']} |")
+    (out / "results.md").write_text("\n".join(lines) + "\n", encoding="utf8")
+    print("\n".join(lines))
+    return res
+
+
+def run_honest(args):
+    main_pattern = args.main_pattern or f"models/pneumonia_{args.model_name}_seed*.keras"
+    ra = collect_runs(main_pattern, args.data_dir, args.splits_json, args.batch_size)
+    rb = collect_runs(args.baseline_pattern, args.data_dir, args.splits_json, args.batch_size)
+    abl = {}
+    for item in args.ablation or []:
+        name, pattern = item.split("=", 1)
+        abl[name] = collect_runs(pattern, args.data_dir, args.splits_json, args.batch_size, with_test=False)
+    honest_analysis(ra, rb, abl, args.model_name, args.baseline_name, args.tau_rule, args.B, args.bootstrap_seed, args.out)
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Multi-seed evaluation script with Student-t confidence intervals."
@@ -161,6 +413,16 @@ def parse_args():
     parser.add_argument(
         "--batch_size", type=int, default=32, help="Batch size for evaluation."
     )
+    parser.add_argument("--honest", action="store_true", help="Run the full honest-results analysis (calibration, bootstrap CIs, paired test, ablations)")
+    parser.add_argument("--main_pattern", default=None, help="Glob for the main model files (default: models/pneumonia_<model_name>_seed*.keras)")
+    parser.add_argument("--baseline_pattern", default="models/pneumonia_resnet50_seed*.keras")
+    parser.add_argument("--baseline_name", default="resnet50")
+    parser.add_argument("--ablation", action="append", help="NAME=GLOB for a validation-only ablation variant; repeat for each variant")
+    parser.add_argument("--splits_json", default="splits.json")
+    parser.add_argument("--tau_rule", default="youden", help="youden or recall:0.98")
+    parser.add_argument("--B", type=int, default=2000, help="Bootstrap replicates")
+    parser.add_argument("--bootstrap_seed", type=int, default=0)
+    parser.add_argument("--out", default="honest_out")
     config_args, _ = parser.parse_known_args()
     use_config_defaults(parser, config_args.config, "eval")
     return parser.parse_args()
@@ -168,10 +430,12 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
+    if args.honest:
+        run_honest(args)
+        raise SystemExit
     evaluate_multi_seed(
         data_dir=args.data_dir,
         model_name=args.model_name,
         num_blocks=args.num_blocks,
         batch_size=args.batch_size,
     )
-

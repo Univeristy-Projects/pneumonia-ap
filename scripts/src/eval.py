@@ -367,6 +367,7 @@ def honest_analysis(ra, rb, ablation_runs, main_name, base_name, tau_rule, B, se
         variants.append(dict(
             name=name, seeds=len(rv), T=Tv, tau=tauv,
             recall_mean=float(np.mean(rec)), recall_sd=sd(rec),
+            ece_cal_mean=summarize(tv, "ece_cal")[0], latency_mean=summarize(tv, "latency")[0], params=int(rv[0]["params"]),
             precision_mean=summarize(tv, "precision")[0], precision_sd=summarize(tv, "precision")[1],
             auc_mean=summarize(tv, "auc")[0], auc_sd=summarize(tv, "auc")[1],
             delta_main_minus_variant=delta, delta_ci=boot["delta_ci"], p=boot["p"],
@@ -386,9 +387,9 @@ def honest_analysis(ra, rb, ablation_runs, main_name, base_name, tau_rule, B, se
         lines.append(f"| {k} | [{d['main_ci'][0]:.4f}, {d['main_ci'][1]:.4f}] | [{d['base_ci'][0]:.4f}, {d['base_ci'][1]:.4f}] | [{d['delta_ci'][0]:.4f}, {d['delta_ci'][1]:.4f}] | {p_txt} |")
     if variants:
         lines += ["", f"Ablations on the test set (each variant calibrated on its own validation predictions; reference {main_name} recall {res['main']['recall']['mean']:.4f} ± {res['main']['recall']['sd']:.4f})", "",
-                  "| Variant | Recall | Precision | ROC-AUC | Delta recall (main - variant) | Delta 95% CI | Reading |", "|---|---|---|---|---|---|---|"]
+                  "| Variant | Params | Recall | Precision | ROC-AUC | ECE cal. | Latency ms | Delta recall (main - variant) | Delta 95% CI | Reading |", "|---|---|---|---|---|---|---|---|---|---|"]
         for v in variants:
-            lines.append(f"| {v['name']} | {v['recall_mean']:.4f} ± {v['recall_sd']:.4f} | {v['precision_mean']:.4f} ± {v['precision_sd']:.4f} | {v['auc_mean']:.4f} ± {v['auc_sd']:.4f} | {v['delta_main_minus_variant']:+.4f} | [{v['delta_ci'][0]:+.4f}, {v['delta_ci'][1]:+.4f}] | {v['reading']} |")
+            lines.append(f"| {v['name']} | {v['params']:,} | {v['recall_mean']:.4f} ± {v['recall_sd']:.4f} | {v['precision_mean']:.4f} ± {v['precision_sd']:.4f} | {v['auc_mean']:.4f} ± {v['auc_sd']:.4f} | {v['ece_cal_mean']:.4f} | {v['latency_mean']:.2f} | {v['delta_main_minus_variant']:+.4f} | [{v['delta_ci'][0]:+.4f}, {v['delta_ci'][1]:+.4f}] | {v['reading']} |")
     (out / "results.md").write_text("\n".join(lines) + "\n", encoding="utf8")
     print("\n".join(lines))
     return res
@@ -414,6 +415,17 @@ def load_runs(name, pred_dir):
     return sorted(runs, key=lambda r: r["seed"])
 
 
+def discover_models(args):
+    names = set()
+    if args.load_preds:
+        for f in glob.glob(str(Path(args.load_preds) / "*_seed*.npz")):
+            names.add(re.sub(r"_seed\d+\.npz$", "", Path(f).name))
+    else:
+        for f in glob.glob(str(Path(args.models_dir) / "pneumonia_*_seed*.keras")):
+            names.add(re.sub(r"^pneumonia_|_seed\d+\.keras$", "", Path(f).name))
+    return sorted(names - {args.model_name, args.baseline_name})
+
+
 def run_honest(args):
     main_pattern = args.main_pattern or f"models/pneumonia_{args.model_name}_seed*.keras"
 
@@ -431,6 +443,11 @@ def run_honest(args):
     for item in args.ablation or []:
         name, pattern = item.split("=", 1)
         abl[name] = get(name, pattern)
+    if args.all_models:
+        for name in discover_models(args):
+            if name not in abl:
+                abl[name] = get(name, f"{args.models_dir}/pneumonia_{name}_seed*.keras")
+        print(f"Models evaluated: {args.model_name}, {args.baseline_name}, " + ", ".join(abl))
     honest_analysis(ra, rb, abl, args.model_name, args.baseline_name, args.tau_rule, args.B, args.bootstrap_seed, args.out)
 
 
@@ -455,6 +472,8 @@ def parse_args():
     parser.add_argument("--baseline_pattern", default="models/pneumonia_resnet50_seed*.keras")
     parser.add_argument("--baseline_name", default="resnet50")
     parser.add_argument("--ablation", action="append", help="NAME=GLOB for an ablation variant, scored on the test set like the main model; repeat for each variant")
+    parser.add_argument("--all_models", action="store_true", help="Also evaluate every other model found in --models_dir (or in --load_preds) on the test set")
+    parser.add_argument("--models_dir", default="models")
     parser.add_argument("--splits_json", default="splits.json")
     parser.add_argument("--tau_rule", default="youden", help="youden or recall:0.98")
     parser.add_argument("--B", type=int, default=2000, help="Bootstrap replicates")
